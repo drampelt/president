@@ -43,6 +43,8 @@ Mobile uses the same Bevy game as an installable web app. Open the HTTPS URL on 
 5. The first player out becomes President. The last becomes Scum and leads the next round. The host can deal again from the results screen.
 6. If tribute is enabled, tap any two cards as President or one as Vice President. **Hint** picks the lowest cards. **Reset** clears the selection. Press **Give cards** to confirm. Green dots briefly mark cards you received.
 
+You start with a random name like **Sunny Otter**. Tap it in the lobby or before joining to choose your own name (up to 12 letters, numbers and spaces). The web app remembers your choice in this browser when local storage is available. Random names last for the current session.
+
 Starting in round two, the round header shows your title and each opponent’s nameplate shows their title beside their card count. Narrow seats use **Pres.**, **VP** and **V. Scum**. A numbered title marks a place earned in the current round. A red last-place **Scum** label marks a fallen President. Previous titles disappear once someone claims that place.
 
 **Sound** on the home screen or table menu mutes all audio on your device. In **Menu**, **Voice** switches spoken updates on or off independently. Both settings last until you close the game. Desktop, web and mobile use the same 15 embedded English recordings for special plays and finishes. They work offline without a device speech engine. Combined announcements play one at a time. Turning off **Voice** stops the current line and clears the queue while effects continue.

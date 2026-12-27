@@ -6,7 +6,7 @@ use bevy_egui::{
 };
 use president::{
     game::{self, *},
-    room::Room,
+    room::{Room, clean_name},
 };
 
 const IVORY: C = C::from_rgb(255, 247, 224);
@@ -46,6 +46,8 @@ pub struct Game {
     celebration: f32,
     invite: String,
     edit: String,
+    // A host can add a suffix to duplicate names. Keep it local to that table.
+    join_as: Option<String>,
     copied: f32,
     #[cfg(not(target_arch = "wasm32"))]
     clipboard: Option<arboard::Clipboard>,
@@ -72,12 +74,22 @@ impl Game {
             ..Default::default()
         };
         fresh.room.table.rules = self.room.table.rules;
-        fresh.room.table.players[0].name = self.room.table.players[self.room.me].name.clone();
+        let name = self
+            .join_as
+            .take()
+            .unwrap_or_else(|| self.room.table.players[0].name.clone());
+        fresh.room.table.rename(0, &name);
         *self = fresh;
     }
 }
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_center_size(pos2(x, y), vec2(w, h))
+}
+fn fitted_size(ui: &Ui, text: &str, size: f32, width: f32) -> f32 {
+    let measured = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(size), IVORY);
+    size * (width / measured.size().x).min(1.)
 }
 fn label(ui: &Ui, x: f32, y: f32, text: impl ToString, size: f32, color: C) {
     ui.painter().text(
@@ -149,6 +161,7 @@ fn button(ui: &mut Ui, r: Rect, s: &str, bg: C) -> bool {
         IVORY
     };
     let size = if r.height() >= 48. { 19. } else { 16. };
+    let size = fitted_size(ui, s, size, r.width() - 12.);
     label(ui, r.center().x, r.center().y, s, size, fg);
     if enabled && res.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -228,6 +241,12 @@ pub fn draw(
         #[wasm_bindgen::prelude::wasm_bindgen]
         extern "C" {
             fn gameReady();
+        }
+        if let Some(saved) = storage().and_then(|s| s.get_item(NAME_KEY).ok().flatten()) {
+            let name = clean_name(&saved);
+            if !name.is_empty() {
+                g.room.table.rename(0, &name);
+            }
         }
         gameReady();
     }
@@ -347,9 +366,17 @@ fn home(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32, t: f32) 
         g.modal = Modal::Help
     }
 }
+#[cfg(target_arch = "wasm32")]
+const NAME_KEY: &str = "president.playerName";
+
+#[cfg(target_arch = "wasm32")]
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
 fn name(ui: &mut Ui, g: &mut Game, x: f32, y: f32, w: f32) {
     let s = &g.room.table.players[g.room.me].name;
-    if button(ui, rect(x, y, w, 40.), &format!("{s}   ·   edit"), TINT) {
+    if button(ui, rect(x, y, w, 40.), &format!("{s}  ·  edit"), TINT) {
         g.edit = s.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -366,8 +393,13 @@ fn name(ui: &mut Ui, g: &mut Game, x: f32, y: f32, w: f32) {
     }
 }
 fn save_name(g: &mut Game) {
-    if !g.edit.trim().is_empty() {
-        g.room.table.rename(0, &g.edit);
+    let name = clean_name(&g.edit);
+    if !name.is_empty() {
+        g.room.table.rename(0, &name);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(storage) = storage() {
+            let _ = storage.set_item(NAME_KEY, &name);
+        }
         g.room.sync();
     }
     g.modal = Modal::None;
@@ -485,14 +517,7 @@ fn lobby(ui: &mut Ui, g: &mut Game, x: f32, y: f32) {
             name(ui, g, a + 129., cy, 174.);
             label(ui, b - 44., cy, "You", 16., GOLD);
         } else {
-            left(
-                ui,
-                a + 41.,
-                cy,
-                p.name.chars().take(10).collect::<String>(),
-                16.,
-                IVORY,
-            );
+            left(ui, a + 41., cy, &p.name, 16., IVORY);
             if let Some(level) = p.bot {
                 if host {
                     if button(
@@ -632,6 +657,7 @@ fn join(ui: &mut Ui, g: &mut Game, x: f32, y: f32) {
         "Join table",
         if ready { GOLD } else { C::TRANSPARENT },
     ) {
+        g.join_as = Some(g.room.table.players[0].name.clone());
         g.room.online(Some(g.invite.clone()));
         g.page = Page::Lobby;
     }
@@ -1045,27 +1071,14 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
             14,
             tint,
         );
+        // Keep both words and any duplicate-name suffix visible on phone tables.
+        let size = if compact { 15. } else { 17. };
         label(
             ui,
             px,
             cy - 10.,
-            p.name
-                .chars()
-                .take(if pod_width < 114. {
-                    7
-                } else if compact {
-                    10
-                } else {
-                    12
-                })
-                .collect::<String>(),
-            if pod_width < 114. {
-                13.
-            } else if compact {
-                15.
-            } else {
-                17.
-            },
+            &p.name,
+            fitted_size(ui, &p.name, size, pod_width.min(188.) - 14.),
             if active { NAVY } else { IVORY },
         );
         // Numbered titles are locked in this round. Active players retain

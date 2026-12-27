@@ -1,9 +1,36 @@
 use crate::{game::*, net::*};
+use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-const NAMES: [&str; MAX_PLAYERS] = [
-    "Alex", "Milo", "Iris", "Otto", "June", "Theo", "Luna", "Remy",
+
+const BOT_NAMES: [&str; MAX_PLAYERS - 1] = ["Milo", "Iris", "Otto", "June", "Theo", "Luna", "Remy"];
+const ADJECTIVES: &[&str] = &[
+    "Bold", "Brave", "Calm", "Chill", "Cozy", "Dizzy", "Fancy", "Fast", "Fuzzy", "Happy", "Jolly",
+    "Keen", "Lucky", "Merry", "Quick", "Quiet", "Royal", "Silly", "Snowy", "Sunny", "Swift",
+    "Wild", "Witty", "Zippy",
 ];
+const ANIMALS: &[&str] = &[
+    "Badger", "Bear", "Bunny", "Crane", "Finch", "Fox", "Frog", "Gecko", "Hare", "Heron", "Koala",
+    "Lynx", "Moose", "Otter", "Owl", "Panda", "Raven", "Robin", "Seal", "Shark", "Tiger", "Whale",
+    "Wolf", "Yak",
+];
+
+fn random_name() -> String {
+    let mut rng = rand::rng();
+    let adjective = ADJECTIVES.choose(&mut rng).unwrap();
+    let animal = ANIMALS.choose(&mut rng).unwrap();
+    format!("{adjective} {animal}")
+}
+
+pub fn clean_name(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .take(12)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Seat {
@@ -21,7 +48,7 @@ impl Default for Table {
     fn default() -> Self {
         let mut table = Self {
             players: vec![Seat {
-                name: "Alex".into(),
+                name: random_name(),
                 bot: None,
             }],
             rules: Rules::default(),
@@ -33,12 +60,8 @@ impl Default for Table {
 }
 impl Table {
     pub fn rename(&mut self, seat: usize, raw: &str) {
-        let base: String = raw
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == ' ')
-            .take(12)
-            .collect();
-        let base = base.trim();
+        let base = clean_name(raw);
+        let base = base.as_str();
         let mut candidate = if base.is_empty() {
             format!("Guest {}", seat + 1)
         } else {
@@ -64,7 +87,7 @@ impl Table {
         });
         for (i, p) in self.players.iter_mut().enumerate() {
             if p.name.is_empty() {
-                p.name = NAMES[i].into();
+                p.name = BOT_NAMES[i - 1].into();
             }
         }
     }
@@ -256,7 +279,7 @@ impl Room {
                     if let Some(i) = self.peers.iter().position(|&p| p == Some(id)) {
                         self.peers[i] = None;
                         self.table.players[i] = Seat {
-                            name: NAMES[i].into(),
+                            name: BOT_NAMES[i - 1].into(),
                             bot: Some(Level::Medium),
                         };
                         self.sync();
@@ -307,8 +330,24 @@ impl Room {
 mod tests {
     use super::*;
     #[test]
+    fn default_names_fit_even_when_sent_to_another_table() {
+        for adjective in ADJECTIVES {
+            for animal in ANIMALS {
+                let name = format!("{adjective} {animal}");
+                assert_eq!(clean_name(&name), name);
+            }
+        }
+        let table = Table::default();
+        let (adjective, animal) = table.players[0].name.split_once(' ').unwrap();
+        assert!(ADJECTIVES.contains(&adjective) && ANIMALS.contains(&animal));
+        assert_eq!(clean_name("  Jo! Sparrow  "), "Jo Sparrow");
+        assert!(clean_name(" @ ").is_empty());
+    }
+
+    #[test]
     fn only_the_correct_guest_can_submit_a_move_once() {
         let mut host = Room::default();
+        host.table.rename(0, "Alex");
         host.table.resize(MAX_PLAYERS);
         let mut inboxes = vec![];
         for i in 1..=MAX_PLAYERS as u64 {
