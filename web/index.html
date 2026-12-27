@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0d1f2a">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<title>President</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d1f2a;color:#fff7e0;overflow:hidden;overscroll-behavior:none}
+main{position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+canvas{display:block;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#loading{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;pointer-events:none;background:radial-gradient(#115c51,#0d1f2a);font:18px system-ui}
+h1{font:54px Georgia;margin:12px;color:#fac769}
+</style>
+</head>
+<body>
+<main><canvas id="game" tabindex="0" aria-label="President card game"></canvas>
+<div id="loading"><h1>President</h1><span>Shuffling the deck…</span></div></main>
+<script type="module">
+const loading = document.querySelector('#loading');
+const canvas = document.querySelector('canvas');
+// Unlock audio synchronously in a user gesture, including iOS Safari.
+let context;
+const clips = new Map();
+const effects = new Set();
+let generation = 0;
+let voice = null;
+window.tableVoiceBusy = () => voice !== null;
+window.stopTableSounds = voiceOnly => {
+  voice?.source?.stop();
+  voice = null;
+  if (!voiceOnly) {
+    generation++;
+    for (const source of effects) source.stop();
+    effects.clear();
+  }
+};
+function unlock() {
+  try {
+    context ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (context.state !== "running") context.resume().catch(() => {});
+  } catch { /* The table stays playable without an audio device. */ }
+}
+for (const gesture of ["pointerdown", "touchend", "keydown"]) {
+  window.addEventListener(gesture, unlock, { capture:true, passive:true });
+}
+window.tableSound = async (index, data, rate, spoken) => {
+  if (!context) return;
+  const requested = generation;
+  // Reserve the speech channel synchronously so two frames cannot start
+  // competing decodes. Only this request can release its own reservation.
+  const ticket = spoken ? {} : null;
+  if (spoken) voice = ticket;
+  let started = false;
+  // wasm-bindgen's view expires on return. Copy before the first await.
+  try {
+    if (!clips.has(index)) clips.set(index, context.decodeAudioData(data.slice().buffer));
+    const buffer = await clips.get(index);
+    if (requested !== generation || context.state !== "running") return;
+    if (spoken && voice !== ticket) return;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    source.connect(context.destination);
+    source.onended = () => {
+      if (spoken && voice === ticket) voice = null;
+      effects.delete(source);
+    };
+    source.start();
+    started = true;
+    if (spoken) ticket.source = source;
+    else effects.add(source);
+  } catch { clips.delete(index); }
+  finally { if (!started && spoken && voice === ticket) voice = null; }
+};
+window.gameReady = () => { loading.remove(); canvas.focus(); };
+try {
+  if (!document.createElement("canvas").getContext("webgl2")) throw Error("WebGL 2 is required.");
+  const { default: init } = await import('./president.js');
+  await init();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+} catch(e) {
+  if (!String(e).includes('Using exceptions for control flow')) {
+    loading.querySelector('span').textContent = 'Could not load the game. ' + e.message;
+    console.error(e);
+  }
+}
+</script>
+</body></html>
