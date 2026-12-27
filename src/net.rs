@@ -4,7 +4,7 @@ use crate::room::Message;
 use anyhow::{Context, Result, ensure};
 use async_channel::{Receiver, Sender, bounded};
 use iroh::{
-    Endpoint, EndpointAddr, RelayMode,
+    Endpoint, EndpointAddr, RelayMap, RelayMode,
     endpoint::{Connection, presets},
 };
 
@@ -41,14 +41,41 @@ fn spawn(f: impl Future<Output = ()> + 'static) {
     wasm_bindgen_futures::spawn_local(f);
 }
 
-fn parse(ticket: &str) -> Result<EndpointAddr> {
+// Iroh uses fully qualified hostnames ending in a dot. WebKit rejects those
+// during TLS setup, both for the home relay probe and the WebSocket itself.
+// Keep the built-in allowlist and use the same host spelling on both peers.
+fn relay_map() -> RelayMap {
+    RelayMode::Default
+        .relay_map()
+        .relays::<Vec<_>>()
+        .into_iter()
+        .map(|relay| {
+            let mut config = (*relay).clone();
+            if let Some(host) = config.url.host_str().and_then(|h| h.strip_suffix('.')) {
+                let mut url = (*config.url).clone();
+                url.set_host(Some(host))
+                    .expect("valid built-in relay hostname");
+                config.url = url.into();
+            }
+            config
+        })
+        .collect()
+}
+
+fn parse(ticket: &str, relays: &RelayMap) -> Result<EndpointAddr> {
     let code = ticket.trim().rsplit('#').next().unwrap_or_default();
     let (id, relay) = code.split_once('@').context("Paste the full invite")?;
-    let url = format!("https://{relay}/").parse()?;
-    ensure!(
-        RelayMode::Default.relay_map().contains(&url),
-        "Unknown relay"
-    );
+    // Accept old links, including those shortened by messaging apps. Never
+    // construct a connection URL from an untrusted invite.
+    let relay = relay.strip_suffix('.').unwrap_or(relay);
+    let url = relays
+        .urls::<Vec<_>>()
+        .into_iter()
+        .find(|url| {
+            url.host_str()
+                .is_some_and(|host| host.eq_ignore_ascii_case(relay))
+        })
+        .context("Unknown relay")?;
     Ok(EndpointAddr::new(id.parse()?).with_relay_url(url))
 }
 
@@ -74,8 +101,14 @@ async fn run(
     events: Sender<Event>,
     cancel: Receiver<()>,
 ) -> Result<()> {
+    let relays = relay_map();
+    let guest = invite
+        .as_deref()
+        .map(|ticket| parse(ticket, &relays))
+        .transpose()
+        .context("Invalid invite. Copy it again.")?;
     let builder = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Default)
+        .relay_mode(RelayMode::Custom(relays))
         .alpns(vec![PROTOCOL.to_vec()]);
     #[cfg(target_arch = "wasm32")]
     let _ = relay_only;
@@ -88,7 +121,7 @@ async fn run(
     let endpoint = builder.bind().await?;
     let result = tokio::select! {
         _=cancel.recv()=> Ok(()),
-        result=serve(&endpoint,invite,events)=>result,
+        result=serve(&endpoint,guest,events)=>result,
     };
     // Flush the close packet before dropping the endpoint, so a departing
     // player can be replaced immediately instead of waiting for idle timeout.
@@ -96,9 +129,12 @@ async fn run(
     result
 }
 
-async fn serve(endpoint: &Endpoint, invite: Option<String>, events: Sender<Event>) -> Result<()> {
-    if let Some(code) = invite {
-        let addr = parse(&code).context("Invalid invite. Copy it again.")?;
+async fn serve(
+    endpoint: &Endpoint,
+    guest: Option<EndpointAddr>,
+    events: Sender<Event>,
+) -> Result<()> {
+    if let Some(addr) = guest {
         let conn = endpoint
             .connect(addr, PROTOCOL)
             .await
@@ -168,4 +204,36 @@ async fn session(conn: Connection, id: u64, host: bool, events: Sender<Event>) -
         Ok::<(), anyhow::Error>(())
     };
     tokio::select! {r=read => r, r=write => r}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_invite_spellings_use_only_dotless_default_relays() {
+        let relays = relay_map();
+        let defaults = RelayMode::Default.relay_map();
+        assert_eq!(relays.len(), defaults.len());
+        assert!(!relays.is_empty());
+        let id = iroh::SecretKey::from_bytes(&[42; 32]).public();
+        for relay in defaults.urls::<Vec<_>>() {
+            let host = relay.host_str().unwrap().trim_end_matches('.');
+            for ticket in [
+                format!("{id}@{host}"),
+                format!("https://example.org/president/#{id}@{host}."),
+            ] {
+                let addr = parse(&ticket, &relays).unwrap();
+                assert_eq!(addr.id, id);
+                assert_eq!(addr.relay_urls().next().unwrap().host_str(), Some(host));
+            }
+            for invalid in [
+                format!("{id}@{host}.."),
+                format!("{id}@{host}.example.com"),
+                format!("{id}@{host}/extra"),
+            ] {
+                assert!(parse(&invalid, &relays).is_err());
+            }
+        }
+    }
 }
