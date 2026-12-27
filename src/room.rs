@@ -240,9 +240,7 @@ impl Room {
                             || r.tribute > 2
                             || (r.tribute > 0 && r.previous.len() != n)
                             || r.pile.len() > 53
-                            || r.pile.iter().any(|set| {
-                                set.is_empty() || set.len() > 4 || set.iter().any(|&c| c > JOKER)
-                            })
+                            || r.pile.iter().any(|play| !table.rules.valid_play(play))
                             || r.places.iter().chain(&r.previous).any(|&i| i >= n)
                             || r.counts.iter().any(|&v| v > 27)
                     })
@@ -390,6 +388,50 @@ mod tests {
         host.packet(1, pass(1));
         host.packet(1, pass(1));
         assert_eq!(host.table.round.as_ref().unwrap().step, 2);
+    }
+
+    #[test]
+    fn long_runs_round_trip_between_guest_and_host() {
+        let mut host = Room::default();
+        let (tx, rx) = async_channel::bounded(4);
+        host.links.insert(9, tx);
+        host.packet(9, Message::Join("Guest".into()));
+        host.table.rules.eight = false;
+        host.dealer.hands = vec![
+            vec![0, 4, 8, 12, 16, 48],
+            vec![5, 9, 13, 17, 21, 49],
+            vec![2],
+            vec![3],
+        ];
+        host.table.round = Some(Round {
+            number: 1,
+            counts: [6, 6, 1, 1, 0, 0, 0, 0],
+            ..Default::default()
+        });
+        let mut guest = Room {
+            guest: true,
+            ..Default::default()
+        };
+        let (tx, commands) = async_channel::bounded(1);
+        guest.links.insert(0, tx);
+        let sync = |guest: &mut Room| {
+            let view = std::iter::from_fn(|| rx.try_recv().ok()).last().unwrap();
+            let bytes = serde_json::to_vec(&view).unwrap();
+            guest.packet(0, serde_json::from_slice(&bytes).unwrap());
+            assert!(guest.error.is_empty());
+        };
+        host.submit(vec![0, 4, 8, 12, 16]);
+        sync(&mut guest);
+        assert!(guest.table.rules.runs);
+        assert_eq!(guest.table.round.as_ref().unwrap().top(), [0, 4, 8, 12, 16]);
+        guest.submit(vec![5, 9, 13, 17, 21]);
+        host.packet(9, commands.try_recv().unwrap());
+        sync(&mut guest);
+        assert_eq!(guest.hand, [49]);
+        let r = guest.table.round.as_ref().unwrap();
+        assert_eq!(r.pile.len(), 2);
+        assert_eq!(r.top(), [5, 9, 13, 17, 21]);
+        assert_eq!(r.turn, 2);
     }
 
     #[test]

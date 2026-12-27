@@ -710,11 +710,12 @@ fn dialog(ui: &mut Ui, g: &mut Game, x: f32, y: f32) {
                     "Start the first round with 3♦",
                     &mut r.opening,
                 ),
+                ("Runs", "3+ consecutive cards in one suit", &mut r.runs),
             ]
             .into_iter()
             .enumerate()
             {
-                let cy = y - 193. + i as f32 * 56.;
+                let cy = y - 198. + i as f32 * 49.5;
                 let active = i != 3 || joker;
                 left(ui, a, cy - 10., s, 18., if active { IVORY } else { MUTED });
                 left(
@@ -727,7 +728,7 @@ fn dialog(ui: &mut Ui, g: &mut Game, x: f32, y: f32) {
                 );
                 let center = b - 26.;
                 let res = ui.interact(
-                    rect(x, cy, w - 26., 54.),
+                    rect(x, cy, w - 26., 48.),
                     Id::new(("toggle", i)),
                     Sense::click(),
                 );
@@ -756,12 +757,13 @@ fn dialog(ui: &mut Ui, g: &mut Game, x: f32, y: f32) {
             heading(ui, x, y - 232., "How to play", 34.);
             for (i, line) in [
                 "Be first to empty your hand.",
-                "Lead a single or a set of equal ranks.",
-                "Match the count and beat the rank,",
-                "or pass until the pile clears.",
+                "Lead a single, equal ranks or a run.",
+                "Runs are 3+ in one suit, like 3♠ 4♠ 5♠.",
+                "Beat that with 4♥ 5♥ 6♥ or higher.",
                 "3 4 5 6 7 8 9 10 J Q K A 2  Joker",
-                "When everyone else passes, the last",
-                "player to play leads a new pile.",
+                "Match the type and number of cards.",
+                "Beat the starting rank or pass.",
+                "After all pass, the last player leads.",
                 "First out is President. Last is Scum",
                 "and leads the next round. With tribute,",
                 "President chooses two to give back.",
@@ -775,7 +777,7 @@ fn dialog(ui: &mut Ui, g: &mut Game, x: f32, y: f32) {
                 label(
                     ui,
                     x,
-                    y - 177. + i as f32 * 29.,
+                    y - 177. + i as f32 * 27.,
                     line,
                     16.,
                     if i == 4 || i == 0 { GOLD } else { IVORY },
@@ -1230,6 +1232,12 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
     // Splay the older layers and offset their edges toward the back of the table.
     let mut z = 40.;
     for (layer, set) in pile.iter().enumerate() {
+        // Narrow the fan for long runs so even the end cards fit a phone.
+        let gaps = set.len().saturating_sub(1) as f32;
+        let spacing = if set.len() > 4 { 0.42 } else { 0.58 };
+        let width = width.min((w - 24.) / (1.65 + gaps * spacing));
+        let angle = 0.082_f32.min(0.25 / gaps.max(1.));
+        let stagger = 0.045_f32.min(0.24 / gaps.max(1.));
         let age = (pile.len() - 1 - layer) as f32;
         let offset = age.min(6.);
         let skew = if age == 0. {
@@ -1240,15 +1248,15 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
             1.
         };
         for (k, &c) in set.iter().enumerate() {
-            let f = k as f32 - (set.len() - 1) as f32 / 2.;
+            let f = k as f32 - gaps / 2.;
             let p = Pose::at(
-                x + (f * 0.58 + skew * (0.145 + offset * 0.022)) * width,
+                x + (f * spacing + skew * (0.145 + offset * 0.022)) * width,
                 middle + (if pile.len() > 1 { 0.048 } else { 0. } - offset * 0.032) * width,
                 z,
                 width,
-                -0.082 * f + skew * (0.12 + 0.015 * offset) + 0.028,
+                -angle * f + skew * (0.12 + 0.015 * offset) + 0.028,
             );
-            layout.add(1000 + c as u64, c, p, Some(origin), k as f32 * 0.045);
+            layout.add(1000 + c as u64, c, p, Some(origin), k as f32 * stagger);
             z += 3.5;
         }
     }
@@ -1288,10 +1296,21 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
             } else {
                 if trading && g.selected.len() >= r.tribute {
                     g.selected.remove(0);
-                } else if !trading && g.selected.first().is_some_and(|a| a / 4 != c / 4) {
-                    g.selected.clear();
+                } else if !trading {
+                    // Allow gaps during selection so a run can be tapped in any order.
+                    let same_rank = g.selected.iter().all(|a| a / 4 == c / 4);
+                    let same_suit = t.rules.runs
+                        && (r.top().is_empty() || is_run(r.top()))
+                        && c != JOKER
+                        && g.selected.iter().all(|&a| a != JOKER && a % 4 == c % 4);
+                    if !same_rank && !same_suit {
+                        g.selected.clear();
+                    }
                 }
                 g.selected.push(c);
+                if !trading {
+                    g.selected.sort_unstable();
+                }
             }
         }
     }
@@ -1328,20 +1347,24 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
     } else if let (false, Err(reason)) = (g.selected.is_empty(), valid) {
         reason.to_owned()
     } else if can {
-        format!(
-            "Play  {}",
-            g.selected
-                .iter()
-                .map(|&c| game::label(c))
-                .collect::<Vec<_>>()
-                .join(" ")
-        )
+        format!("Play  {}", play_label(&g.selected))
     } else if r.opening {
         "Your lead  ·  Include 3♦".to_owned()
     } else if r.top().is_empty() {
-        "Your lead  ·  Play any set".to_owned()
+        if t.rules.runs {
+            "Your lead  ·  Single, set or run".to_owned()
+        } else {
+            "Your lead  ·  Single or set".to_owned()
+        }
     } else if r.moves(t.rules, hand).is_empty() {
         "No legal play  ·  Pass".to_owned()
+    } else if is_run(r.top()) {
+        let direction = if r.reversed() { "Lower" } else { "Higher" };
+        format!(
+            "{direction} {}-card run  ·  Beat {}",
+            r.top().len(),
+            game::label(r.top()[0])
+        )
     } else {
         format!(
             "Your turn  ·  Beat {}{}",
@@ -1362,8 +1385,13 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
         ui,
         x,
         prompt - 10.,
-        message,
-        if compact { 18. } else { 21. },
+        &message,
+        fitted_size(
+            ui,
+            &message,
+            if compact { 18. } else { 21. },
+            (w - 42.).min(347.),
+        ),
         if turn { GOLD } else { IVORY },
     );
     let downfall = r.fallen.filter(|_| finished == 1 && g.celebration > 0.);
@@ -1414,8 +1442,8 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
         ui,
         x,
         prompt + 14.,
-        note,
-        15.,
+        &note,
+        fitted_size(ui, &note, 15., (w - 42.).min(347.)),
         if downfall.is_some() { RED } else { MUTED },
     );
     let bar = (w - 22.).min(505.);
@@ -1428,12 +1456,13 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
     ) {
         g.selected = r.choose(t.rules, hand, Level::Hard);
     }
+    let reset = trading || (r.top().is_empty() && !g.selected.is_empty());
     let pass = button(
         ui,
         rect(x - bar * 0.098, act_y, bar * 0.25, 50.),
-        if trading { "Reset" } else { "Pass" },
+        if reset { "Reset" } else { "Pass" },
         available(
-            turn && if trading {
+            turn && if reset {
                 !g.selected.is_empty()
             } else {
                 !r.top().is_empty()
@@ -1449,7 +1478,7 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
     if ui.is_enabled() && (submit || pass || can && ui.input(|i| i.key_pressed(Key::Enter))) {
         if pass {
             g.selected.clear();
-            if trading {
+            if reset {
                 return;
             }
         }
@@ -1460,6 +1489,90 @@ fn play(ui: &mut Ui, g: &mut Game, layout: &mut Layout, x: f32, y: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn frame(ctx: &Context, game: &mut Game, events: Vec<Event>) -> Layout {
+        let input = RawInput {
+            screen_rect: Some(rect(195., 422., 390., 844.)),
+            events,
+            ..Default::default()
+        };
+        let mut layout = Layout::default();
+        let _ = ctx.run(input, |ctx| {
+            layout.items.clear();
+            CentralPanel::default()
+                .frame(Frame::NONE)
+                .show(ctx, |ui| play(ui, game, &mut layout, 195., 422.));
+        });
+        layout
+    }
+    fn tap(ctx: &Context, game: &mut Game, pos: Pos2) {
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                game,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn tap_a_run_out_of_order_and_fit_a_full_suit_on_a_phone() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        let mut game = Game::default();
+        game.room.table.round = Some(Round {
+            number: 1,
+            counts: [5, 5, 5, 5, 0, 0, 0, 0],
+            ..Default::default()
+        });
+        game.room.hand = vec![3, 7, 11, 15, 19];
+        let layout = frame(&ctx, &mut game, vec![]);
+        for card in [19, 3, 11, 7, 15] {
+            let p = layout
+                .items
+                .iter()
+                .find(|item| item.face == card)
+                .unwrap()
+                .to;
+            tap(&ctx, &mut game, pos2(p.x - p.w * 0.31, p.y - p.w * 0.46));
+        }
+        assert_eq!(game.selected, game.room.hand);
+        assert!(
+            game.room
+                .table
+                .round
+                .as_ref()
+                .unwrap()
+                .check(game.room.table.rules, &game.selected)
+                .is_ok()
+        );
+        tap(&ctx, &mut game, pos2(161., 802.)); // Reset
+        assert!(game.selected.is_empty());
+        tap(&ctx, &mut game, pos2(55., 802.)); // Hint
+        assert_eq!(game.selected, game.room.hand);
+
+        let r = game.room.table.round.as_mut().unwrap();
+        r.pile.push((0..JOKER).step_by(4).collect());
+        let layout = frame(&ctx, &mut game, vec![]);
+        let pile = layout
+            .items
+            .iter()
+            .filter(|item| item.id >= 1000)
+            .collect::<Vec<_>>();
+        assert_eq!(pile.len(), 13);
+        for item in pile {
+            let p = item.to;
+            assert!(p.x - 0.6 * p.w > 0. && p.x + 0.6 * p.w < 390.);
+        }
+    }
+
     // Exercise the actual portrait hit targets and buttons with a fresh deal.
     #[test]
     fn select_and_confirm_tribute_by_tapping_cards() {
@@ -1482,38 +1595,7 @@ mod tests {
                 game.room.tick(2.);
             }
             let old = game.room.hand.clone();
-            let frame = |game: &mut Game, events: Vec<Event>| {
-                let input = RawInput {
-                    screen_rect: Some(rect(195., 422., 390., 844.)),
-                    events,
-                    ..Default::default()
-                };
-                let mut layout = Layout::default();
-                let _ = ctx.run(input, |ctx| {
-                    layout.items.clear();
-                    CentralPanel::default()
-                        .frame(Frame::NONE)
-                        .show(ctx, |ui| play(ui, game, &mut layout, 195., 422.));
-                });
-                layout
-            };
-            let layout = frame(&mut game, vec![]);
-            let tap = |game: &mut Game, pos| {
-                for pressed in [true, false] {
-                    frame(
-                        game,
-                        vec![
-                            Event::PointerMoved(pos),
-                            Event::PointerButton {
-                                pos,
-                                button: PointerButton::Primary,
-                                pressed,
-                                modifiers: Modifiers::NONE,
-                            },
-                        ],
-                    );
-                }
-            };
+            let layout = frame(&ctx, &mut game, vec![]);
             let give = if vice {
                 vec![old[6]]
             } else {
@@ -1521,10 +1603,10 @@ mod tests {
             };
             for c in &give {
                 let p = layout.items.iter().find(|item| item.face == *c).unwrap().to;
-                tap(&mut game, pos2(p.x - p.w * 0.31, p.y - p.w * 0.46));
+                tap(&ctx, &mut game, pos2(p.x - p.w * 0.31, p.y - p.w * 0.46));
             }
             assert_eq!(game.selected, give);
-            tap(&mut game, pos2(296., 802.));
+            tap(&ctx, &mut game, pos2(296., 802.));
             assert!(give.iter().all(|c| !game.room.hand.contains(c)));
             assert!(game.selected.is_empty());
             assert_eq!(

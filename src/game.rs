@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_PLAYERS: usize = 8;
 pub type Card = u8;
 pub const JOKER: Card = 52;
+const MAX_RUN: usize = JOKER as usize / 4;
 pub const RANKS: [&str; 14] = [
     "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A", "2", "Joker",
 ];
@@ -17,6 +18,31 @@ pub fn label(c: Card) -> String {
         RANKS[c as usize / 4],
         ["♦", "♣", "♥", "♠"][c as usize % 4]
     )
+}
+
+// Hands, submitted plays and pile entries are sorted by card ID. Advancing
+// four IDs moves up one rank without changing suit, from 3 through 2.
+pub fn is_run(cards: &[Card]) -> bool {
+    (3..=MAX_RUN).contains(&cards.len())
+        && cards.iter().all(|&c| c < JOKER)
+        && cards.windows(2).all(|w| w[1] == w[0] + 4)
+}
+
+pub fn play_label(cards: &[Card]) -> String {
+    if is_run(cards) {
+        format!(
+            "{}-card run  {}–{}",
+            cards.len(),
+            label(cards[0]),
+            label(cards[cards.len() - 1])
+        )
+    } else {
+        cards
+            .iter()
+            .map(|&c| label(c))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -37,6 +63,8 @@ pub struct Rules {
     pub opening: bool,
     #[serde(default)]
     pub downfall: bool,
+    #[serde(default)]
+    pub runs: bool,
 }
 
 impl Default for Rules {
@@ -50,7 +78,19 @@ impl Default for Rules {
             exchange: true,
             opening: true,
             downfall: false,
+            runs: true,
         }
+    }
+}
+
+impl Rules {
+    pub fn valid_play(self, cards: &[Card]) -> bool {
+        let set = (1..=4).contains(&cards.len())
+            && cards[cards.len() - 1] <= JOKER
+            && cards
+                .windows(2)
+                .all(|w| w[0] < w[1] && w[0] / 4 == w[1] / 4);
+        set || (self.runs && is_run(cards))
     }
 }
 
@@ -102,19 +142,18 @@ impl Round {
     pub fn specials(&self, rules: Rules) -> impl Iterator<Item = Special> + use<> {
         let mut plays = self.pile.iter().rev();
         let cards = plays.next().map(Vec::as_slice).unwrap_or_default();
-        let rank = cards.first().map(|c| c / 4);
-        let revolution = (rules.revolution && cards.len() == 4).then_some(Special::Revolution);
-        let other = match rank {
-            Some(8) if rules.jack => Some(Special::JackBack),
-            Some(5) if rules.eight => Some(Special::EightClear),
-            Some(0)
-                if rules.counter && cards == [3] && plays.next().is_some_and(|p| p == &[JOKER]) =>
-            {
-                Some(Special::SpadeReversal)
-            }
-            _ => None,
-        };
-        [revolution, other].into_iter().flatten()
+        let revolution = rules.revolution && cards.len() == 4 && !is_run(cards);
+        let jack = rules.jack && cards.iter().any(|&c| c / 4 == 8);
+        let eight = rules.eight && cards.iter().any(|&c| c / 4 == 5);
+        let counter = rules.counter && cards == [3] && plays.next().is_some_and(|p| p == &[JOKER]);
+        [
+            revolution.then_some(Special::Revolution),
+            jack.then_some(Special::JackBack),
+            eight.then_some(Special::EightClear),
+            counter.then_some(Special::SpadeReversal),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub fn tribute_partner(&self) -> usize {
@@ -173,14 +212,18 @@ impl Round {
         }
         if cards.is_empty() {
             return if self.top().is_empty() {
-                Err("Lead with a card or set")
+                Err("Choose cards to lead")
             } else {
                 Ok(())
             };
         }
         let rank = cards[0] / 4;
-        if cards.iter().any(|&c| c / 4 != rank) {
-            return Err("Choose cards of one rank");
+        if !rules.valid_play(cards) {
+            return Err(if rules.runs {
+                "Runs need 3+ in sequence, one suit"
+            } else {
+                "Choose cards of one rank"
+            });
         }
         if self.opening && !cards.contains(&0) {
             return Err("Include the 3♦ to open");
@@ -190,6 +233,14 @@ impl Round {
         }
         if cards.len() != self.top().len() {
             return Err("Match the number of cards");
+        }
+        let run = is_run(cards);
+        if run != is_run(self.top()) {
+            return Err(if !run {
+                "Match the run with another run"
+            } else {
+                "Match the set with one rank"
+            });
         }
         if self.top()[0] == JOKER {
             return if rules.counter && cards == [3] {
@@ -208,10 +259,18 @@ impl Round {
         let old = self.top()[0] / 4;
         if self.reversed() {
             if rank >= old {
-                return Err("Play a lower rank");
+                return Err(if run {
+                    "Start the run lower"
+                } else {
+                    "Play a lower rank"
+                });
             }
         } else if rank <= old {
-            return Err("Play a higher rank");
+            return Err(if run {
+                "Start the run higher"
+            } else {
+                "Play a higher rank"
+            });
         }
         Ok(())
     }
@@ -227,6 +286,22 @@ impl Round {
             }
             if group.contains(&3) && group[0] != 3 && self.top() == [JOKER] && rules.counter {
                 out.push(vec![3]);
+            }
+        }
+        if rules.runs && self.tribute == 0 && (self.top().is_empty() || is_run(self.top())) {
+            // Every starting card and every prefix are distinct legal candidates.
+            let mut run = Vec::with_capacity(MAX_RUN);
+            for &start in hand {
+                run.clear();
+                for card in (start..JOKER).step_by(4) {
+                    if hand.binary_search(&card).is_err() {
+                        break;
+                    }
+                    run.push(card);
+                    if run.len() >= 3 && self.check(rules, &run).is_ok() {
+                        out.push(run.clone());
+                    }
+                }
             }
         }
         out
@@ -257,14 +332,17 @@ impl Round {
                 } else {
                     rank
                 };
-                let split = hand.iter().filter(|&&c| c / 4 == cards[0] / 4).count() > cards.len();
                 if cards.len() == hand.len() {
                     return -1000;
                 }
                 if level == Level::Medium {
                     return cost * 5 - cards.len() as i32;
                 }
-                let keep_lead = rules.eight && rank == 5;
+                // A run can break up a set at any rank along its length.
+                let split = hand
+                    .iter()
+                    .any(|c| !cards.contains(c) && cards.iter().any(|played| played / 4 == c / 4));
+                let keep_lead = rules.eight && cards.iter().any(|&c| c / 4 == 5);
                 let strength = if urgent && !self.top().is_empty() {
                     -cost
                 } else {
@@ -328,8 +406,8 @@ impl Dealer {
         if seat != r.turn || seat >= n || r.places.len() == n {
             return Err("Wait for your turn");
         }
-        if cards.len() > 4 {
-            return Err("Choose up to four cards");
+        if cards.len() > MAX_RUN {
+            return Err("Too many cards");
         }
         cards.sort_unstable();
         let hand = &mut self.hands[seat];
@@ -371,14 +449,7 @@ impl Dealer {
         } else {
             hand.retain(|c| !cards.contains(c));
             r.counts[seat] = hand.len();
-            r.note = format!(
-                "{name} played {}",
-                cards
-                    .iter()
-                    .map(|&c| label(c))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            );
+            r.note = format!("{name} played {}", play_label(&cards));
             r.owner = seat;
             r.pile.push(cards);
             for (i, event) in r.specials(rules).enumerate() {
@@ -482,6 +553,92 @@ mod tests {
         d.act(&mut r, rules, 0, vec![0, 1], "A").unwrap();
         assert!(r.check(rules, &[9]).is_err());
         assert!(r.check(rules, &[8, 9]).is_ok());
+    }
+
+    #[test]
+    fn runs_match_shape_length_and_starting_rank_across_suits() {
+        let rules = Rules::default();
+        let (mut d, mut r) = table(vec![vec![3, 7, 11, 40], vec![6, 10, 14, 18, 42]]);
+        // Tap the 3, 4, 5 of spades out of order. The reply can be in hearts.
+        d.act(&mut r, rules, 0, vec![11, 3, 7], "A").unwrap();
+        assert_eq!(r.top(), [3, 7, 11]);
+        for bad in [
+            &[2, 6, 10][..], // equal start
+            &[6, 10, 15],    // mixed suits
+            &[6, 14, 18],    // gap
+            &[6, 10],
+            &[6, 10, 14, 18], // count
+            &[12, 13, 14],    // triple
+            &[44, 48, JOKER],
+        ] {
+            assert!(r.check(rules, bad).is_err(), "{bad:?}");
+        }
+        let replies = r.moves(rules, &d.hands[1]);
+        assert_eq!(replies, [vec![6, 10, 14], vec![10, 14, 18]]);
+        for level in [Level::Easy, Level::Medium, Level::Hard] {
+            assert!(replies.contains(&r.choose(rules, &d.hands[1], level)));
+        }
+        d.act(&mut r, rules, 1, vec![6, 10, 14], "B").unwrap();
+        assert!(r.check(rules, &[1, 5, 9]).is_err());
+        r.revolution = true;
+        assert!(r.check(rules, &[1, 5, 9]).is_ok());
+        assert!(r.check(rules, &[8, 12, 16]).is_err());
+        d.act(&mut r, rules, 0, vec![], "A").unwrap();
+        assert!(r.top().is_empty());
+        assert!(r.check(rules, &[12, 13, 14]).is_ok());
+        r.pile.push(vec![0, 1, 2]);
+        r.revolution = false;
+        assert!(r.check(rules, &[6, 10, 14]).is_err());
+    }
+
+    #[test]
+    fn runs_respect_opening_option_and_rank_limits() {
+        let rules = Rules::default();
+        let r = Round {
+            opening: true,
+            ..Default::default()
+        };
+        let diamonds: Vec<_> = (0..JOKER).step_by(4).collect();
+        assert!(r.check(rules, &[3, 7, 11]).is_err());
+        assert!(r.check(rules, &diamonds).is_ok());
+        assert_eq!(
+            r.moves(rules, &diamonds)
+                .iter()
+                .filter(|p| is_run(p))
+                .count(),
+            11
+        );
+        let off = Rules {
+            runs: false,
+            ..rules
+        };
+        assert!(r.check(off, &diamonds[..3]).is_err());
+        assert_eq!(r.moves(off, &diamonds), [vec![0]]);
+        assert!(!is_run(&[0, 4, 48]));
+        assert!(!is_run(&[0, 4, 4]));
+        assert!(!is_run(&[44, 48, JOKER]));
+        assert!(!rules.valid_play(&[JOKER, JOKER + 1]));
+        assert!(is_run(&[43, 47, 51])); // K, A, 2
+        let (mut d, mut r) = table(vec![diamonds.clone(), vec![1], vec![2]]);
+        d.act(&mut r, rules, 0, diamonds, "A").unwrap();
+        assert_eq!(r.finishers(), [0]);
+        assert_eq!(r.turn, 1);
+        assert!(r.cleared);
+    }
+
+    #[test]
+    fn runs_trigger_eight_and_jack_but_never_four_of_a_kind() {
+        let rules = Rules {
+            jack: true,
+            ..Default::default()
+        };
+        let (mut d, mut r) = table(vec![vec![0, 24, 28, 32, 36], vec![1, 13, 17, 21, 25]]);
+        d.act(&mut r, rules, 0, vec![24, 28, 32, 36], "A").unwrap();
+        assert!(r.jack && !r.revolution && r.reversed());
+        d.act(&mut r, rules, 1, vec![13, 17, 21, 25], "B").unwrap();
+        assert!(r.cleared && !r.reversed());
+        assert_eq!(r.turn, 1);
+        assert_eq!(r.specials(rules).collect::<Vec<_>>(), [Special::EightClear]);
     }
 
     #[test]
@@ -674,7 +831,7 @@ mod tests {
 
     #[test]
     fn bots_finish_all_tables_with_and_without_variants() {
-        for bits in 0..256 {
+        for bits in 0..512 {
             let on = |b| bits & (1 << b) != 0;
             let rules = Rules {
                 revolution: on(0),
@@ -685,6 +842,7 @@ mod tests {
                 jack: on(5),
                 opening: on(6),
                 downfall: on(7),
+                runs: on(8),
             };
             for n in 2..=MAX_PLAYERS {
                 let mut d = Dealer::default();

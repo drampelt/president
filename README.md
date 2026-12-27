@@ -41,7 +41,7 @@ Online launches fetch the latest page. The JavaScript and WebAssembly share a ve
 1. Pick **Play solo** or **Host table**. Use **+** and **−** to adjust the total seat count, including yourself. The default is four. Tap your name to change it and tap a bot's level to cycle through Easy, Medium and Hard.
 2. Open **House rules** to set the variants before dealing. In a private table, use **Copy invite** and share it privately. A browser host copies a link. A desktop host copies an invite code. Guests can open a link or use **Join table** and **Paste invite** with either format.
 3. Wait for your friends to appear. Each one replaces a bot. Press **Deal cards** when ready. Remaining seats play as bots. A disconnected guest's seat passes to a Medium bot. A new table is needed to rejoin once play begins.
-4. Tap cards of one rank to raise or lower them. **Hint** selects a legal move. **Play** or Enter submits the selection. **Pass** sits out until the pile clears. Each play lands on the existing stack until it clears. Open **Menu** to review the rules, toggle sound or leave.
+4. Tap cards to select a single, matching ranks or a same-suit run. You can select the cards in any order. **Hint** selects a legal move. **Play** or Enter submits the selection. **Pass** sits out until the pile clears. Each play lands on the existing stack until it clears. Open **Menu** to review the rules, toggle sound or leave.
 5. The first player out becomes President. The last becomes Scum and leads the next round. The host can deal again from the results screen.
 6. If tribute is enabled, tap any two cards as President or one as Vice President. **Hint** picks the lowest cards. **Reset** clears the selection. Press **Give cards** to confirm. Green dots briefly mark cards you received.
 
@@ -55,15 +55,16 @@ Starting in round two, the round header shows your title and each opponent’s n
 
 ## Rules at this table
 
-The lead can be one card or a set of equal rank. Match the count and beat the rank. Suits have equal strength. The usual order from weakest to strongest is 3 through Ace, then 2, then the optional Joker. Once all other eligible players pass, the last successful player leads again. If that player went out, the next active seat leads.
+Lead a single, a set of equal ranks or a run. Match the type and number of cards, then beat the rank or the starting rank of the run. Suits have equal strength. The usual order from weakest to strongest is 3 through Ace, then 2, then the optional Joker. Once all other eligible players pass, the last successful player leads again. If that player went out, the next active seat leads.
 
 | Option | Effect |
 | --- | --- |
+| Runs | On by default. Play at least three consecutive ranks in one suit. For example, 4♥ 5♥ 6♥ beats 3♠ 4♠ 5♠. A five-card run needs a five-card reply. Reversed order requires a lower start. K–A–2 is valid, A–2–3 is not, and Jokers cannot join a run. |
 | Revolution | Four of a kind reverses the ordinary ranks until another revolution or a new round. |
-| 8 clear | Playing one or more eights immediately clears the pile. |
+| 8 clear | Any play containing an 8 clears the pile, including a run. |
 | Joker | Adds one high single that stays high during reversals. |
 | 3♠ reversal | The lone three of spades can beat the Joker and clear the pile. Requires Joker. |
-| Jack back | A play of jacks toggles the order for the current pile. It combines with revolution. |
+| Jack back | Any play containing a Jack toggles the order for the current pile. It combines with revolution. |
 | Tribute | On subsequent deals the President chooses any two cards in exchange for Scum’s two strongest. With at least four players, the Vice President chooses one for Vice Scum’s strongest. Middle ranks are Citizens. Bots give their weakest cards. |
 | Downfall | Off by default. From round two, if someone else goes out first, the defending President immediately becomes Scum. Their cards are discarded privately. The other players continue for the remaining places. When only one place remains it is assigned automatically. Downfall works with or without tribute. |
 | 3♦ opening | The first lead must include the three of diamonds. With this off, the host leads the first round. |
