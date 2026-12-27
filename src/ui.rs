@@ -234,6 +234,7 @@ pub fn draw(
     mut g: ResMut<Game>,
     mut layout: ResMut<Layout>,
     time: Res<Time>,
+    #[cfg(target_arch = "wasm32")] mut was_at_menu: bevy::prelude::Local<bool>,
 ) {
     let ctx = contexts.ctx_mut();
     #[cfg(target_arch = "wasm32")]
@@ -310,6 +311,18 @@ pub fn draw(
             }
         }
     });
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[wasm_bindgen::prelude::wasm_bindgen]
+        extern "C" {
+            fn setAtMenu(idle: bool);
+        }
+        let idle = g.page == Page::Home && g.modal == Modal::None && g.room.table.round.is_none();
+        if idle != *was_at_menu {
+            *was_at_menu = idle;
+            setAtMenu(idle);
+        }
+    }
 }
 fn sound_toggle(ui: &mut Ui, g: &mut Game, r: Rect) {
     if button(ui, r, if g.muted { "Sound off" } else { "Sound on" }, TINT) {

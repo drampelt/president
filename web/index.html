@@ -75,12 +75,40 @@ window.tableSound = async (index, data, rate, spoken) => {
   } catch { clips.delete(index); }
   finally { if (!started && spoken && voice === ticket) voice = null; }
 };
-window.gameReady = () => { loading.remove(); canvas.focus(); };
+// An installed app can resume without navigating. Wait for the main menu
+// before switching builds so an update never disconnects a table.
+let atMenu = false;
+let updateReady = false;
+function applyUpdate() {
+  if (atMenu && updateReady) location.reload();
+}
+window.setAtMenu = idle => {
+  atMenu = idle;
+  applyUpdate();
+};
+async function enableOfflinePlay() {
+  if (!('serviceWorker' in navigator)) return;
+  const workers = navigator.serviceWorker;
+  workers.addEventListener('message', ({data}) => {
+    if (data?.type === 'president-update' && data.build !== 'BUILD_HASH') {
+      updateReady = true;
+      applyUpdate();
+    }
+  });
+  const registration = await workers.register('./sw.js', {updateViaCache: 'none'});
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) registration.update().catch(() => {});
+  });
+}
+window.gameReady = () => {
+  loading.remove();
+  canvas.focus();
+  enableOfflinePlay().catch(() => {}); // Storage may be disabled.
+};
 try {
   if (!document.createElement("canvas").getContext("webgl2")) throw Error("WebGL 2 is required.");
-  const { default: init } = await import('./president.js');
-  await init();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+  const { default: init } = await import('./president.js?v=GAME_HASH');
+  await init({module_or_path: './president_bg.wasm?v=GAME_HASH'});
 } catch(e) {
   if (!String(e).includes('Using exceptions for control flow')) {
     loading.querySelector('span').textContent = 'Could not load the game. ' + e.message;

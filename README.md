@@ -34,6 +34,8 @@ Open [localhost](http://127.0.0.1:8080/) in a WebGL 2 browser. For other devices
 
 Mobile uses the same Bevy game as an installable web app. Open the HTTPS URL on a phone and choose **Add to Home Screen** or **Install app**. Portrait gives more room for touch controls. Once the service worker has cached the game, solo tables work offline. Online play always needs connectivity. This project does not produce App Store or Play Store binaries.
 
+Online launches fetch the latest page. The JavaScript and WebAssembly share a versioned URL suffix so browsers can reuse them until the game changes. The service worker replaces the offline copy only after the new download succeeds. If an update arrives while you're playing, the game waits until you return to the main menu before reloading. Installed apps also check when brought back to the foreground.
+
 ## Set up a table
 
 1. Pick **Play solo** or **Host table**. Use **+** and **−** to adjust the total seat count, including yourself. The default is four. Tap your name to change it and tap a bot's level to cycle through Easy, Medium and Hard.
